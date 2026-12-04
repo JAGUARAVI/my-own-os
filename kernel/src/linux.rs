@@ -6619,6 +6619,7 @@ fn sys_mmap_inner(r: &LinuxRegs) -> i64 {
         let mut secret = None;
         let mut dmabuf = None;
         let mut drm_dev = None;
+        let mut drm_hw_dev = false;
         let mut ring_dev = None;
         let mut file_size = 0u64;
         let mut keep_file: Option<OpenRef> = None;
@@ -6666,6 +6667,15 @@ fn sys_mmap_inner(r: &LinuxRegs) -> i64 {
                     let Some(d) = crate::devfs::info(id) else {
                         return ENODEV as i64;
                     };
+                    if d.role == crate::devfs::ROLE_DRM_HW {
+                        if !crate::drm_hw::present() {
+                            return ENODEV as i64;
+                        }
+                        if flags & MAP_SHARED == 0 {
+                            return EINVAL as i64;
+                        }
+                        drm_hw_dev = true;
+                    }
                     if (d.role != crate::devfs::ROLE_DRM
                         && d.role != crate::devfs::ROLE_DRM_RENDER)
                         || !crate::drm::present()
@@ -6740,6 +6750,11 @@ fn sys_mmap_inner(r: &LinuxRegs) -> i64 {
         let lazy_anon = anon && !anon_shared && flags & MAP_POPULATE == 0;
         if let Some(id) = dmabuf {
             let r = unsafe { crate::drm::mmap_dmabuf((*t).pml4, id, base, len, off, writable) };
+            drop(keep_file);
+            return r;
+        }
+        if drm_hw_dev {
+            let r = unsafe { crate::drm_hw::mmap((*t).pml4, base, len, off, writable) };
             drop(keep_file);
             return r;
         }
